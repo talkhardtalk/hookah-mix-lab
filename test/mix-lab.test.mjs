@@ -8,6 +8,20 @@ import { decodeBackup, encodeBackup, initialState } from '../public/assets/stora
 
 const stock = byId(catalog);
 
+function altaiInventory() {
+  const additions = [
+    ['taiga-tea', 'Таёжный чай', 'тёмный чай с лесными травами', ['herbal'], [2.2, .6, 2.6, 3.8], 65],
+    ['pineapple-mango', 'Pineapple Mango', 'ананас и спелое манго', ['fruit'], [4.1, 2.6, 2.4, 3.7], 75],
+    ['garnet-grape', 'Garnet Grape', 'гранат и тёмный виноград', ['fruit', 'berry'], [3.7, 3.6, 2, 4], 70],
+    ['alpine-meadow', 'Альпийский луг', 'луговые травы', ['herbal', 'floral'], [1.8, .7, 3.5, 3.4], 35],
+    ['altai-cooling', 'Mix Cooling', 'чистое охлаждение', ['cold'], [.2, .2, 5, 4.3], 15],
+  ].map(([id, name, note, tags, values, cap]) => ({
+    id, name, note, tags, axes: Object.fromEntries(Object.keys(metrics).map((key, i) => [key, values[i]])),
+    cap, brand: '', packs: 1, inStock: true, rating: 0,
+  }));
+  return [...additions, ...['kiwi', 'pear', 'catmint'].map((id) => stock.get(id))];
+}
+
 test('Профиль нового вкуса определяется по названию и описанию', () => {
   const lime = suggestFlavorProfile('Лайм', 'Кислый лайм с мятой');
   assert.deepEqual(lime.tags, ['citrus', 'cold']);
@@ -96,6 +110,76 @@ test('Два закреплённых вкуса, выбранный профи�
     assert.ok(['alova', 'pear'].every((id) => recipe.parts.some((part) => part.id === id)));
     assert.ok(!recipes.some((saved) => signature(saved.parts) === signature(recipe.parts)));
   }
+});
+
+test('Генератор отклоняет вкусы без подходящей пары и два резких кислых вкуса', () => {
+  const options = { items: catalog, onlyNew: true };
+  assert.deepEqual(recommendations({ ...options, pinned: ['cookie', 'lemongrass'] }), []);
+  assert.deepEqual(recommendations({ ...options, pinned: ['goose', 'cranberry'], profile: 'berry' }), []);
+  assert.deepEqual(recommendations({ ...options, pinned: ['cookie', 'blackberry'], profile: 'dessert' }), []);
+  const desserts = recommendations({ ...options, pinned: ['cookie', 'cedar'], profile: 'dessert' });
+  assert.ok(desserts.some((recipe) => recipe.parts.length === 2));
+  for (const recipe of desserts) {
+    assert.ok(!recipe.parts.some(({ id }) => ['blackberry', 'aloe-straw', 'lemongrass'].includes(id)));
+    for (const { id, percent } of recipe.parts) {
+      assert.ok(recipe.reasoning.includes(`${stock.get(id).name} (${percent}%)`));
+    }
+  }
+});
+
+test('Мощные вкусы используются в подходящей роли с ограниченной долей', () => {
+  for (const [id, max, roles] of [
+    ['ice', 5, ['Акцент', 'Чистое охлаждение']], ['mint', 10, ['Акцент', 'Мятно-травяная нота']], ['lemongrass', 12, ['Акцент']],
+  ]) {
+    const recipes = recommendations({ items: catalog, pinned: [id], onlyNew: true, profile: 'fresh' });
+    assert.ok(recipes.length > 0, id);
+    for (const recipe of recipes) {
+      const part = recipe.parts.find((part) => part.id === id);
+      assert.ok(part.percent <= max);
+      assert.equal(recipe.parts.reduce((sum, part) => sum + part.percent, 0), 100);
+      assert.ok(roles.some((role) => recipe.reasoning.includes(`${role} — ${stock.get(id).name} (${part.percent}%)`)));
+    }
+  }
+});
+
+test('Алтайский набор допускает все десять замыслов с четырьмя, пятью и шестью вкусовыми ролями', () => {
+  const items = altaiInventory();
+  const cases = [
+    ['fruit', 'pineapple-mango', ['pineapple-mango', 'kiwi', 'pear']],
+    ['unusual', 'taiga-tea', ['taiga-tea', 'garnet-grape', 'pear', 'catmint']],
+    ['fresh', 'kiwi', ['kiwi', 'alpine-meadow', 'pear', 'catmint']],
+    ['fruit', 'pineapple-mango', ['garnet-grape', 'pineapple-mango', 'kiwi']],
+    ['unusual', 'taiga-tea', ['taiga-tea', 'alpine-meadow', 'pear', 'catmint']],
+    ['fresh', 'taiga-tea', ['taiga-tea', 'pineapple-mango', 'pear', 'kiwi']],
+    ['berry', 'garnet-grape', ['garnet-grape', 'pear', 'catmint']],
+    ['unusual', 'taiga-tea', ['garnet-grape', 'taiga-tea', 'alpine-meadow', 'pear', 'catmint']],
+    ['fresh', 'kiwi', ['kiwi', 'pear', 'catmint', 'pineapple-mango']],
+    ['fresh', 'kiwi', ['pineapple-mango', 'kiwi', 'alpine-meadow', 'pear', 'catmint']],
+  ];
+  for (const [profile, pinned, ids] of cases) {
+    const key = [...ids, 'altai-cooling'].sort().join('+');
+    const ideas = recommendations({ items, profile, pinned: [pinned, 'altai-cooling'], onlyNew: true, limit: 50 });
+    const idea = ideas.find((recipe) => recipe.parts.map(({ id }) => id).sort().join('+') === key);
+    assert.ok(idea, `Не найден сценарий ${key}`);
+    const mint = idea.parts.find(({ id }) => id === 'catmint');
+    const cooling = idea.parts.find(({ id }) => id === 'altai-cooling');
+    assert.equal(cooling.percent, mint ? 5 : 10);
+    assert.match(idea.reasoning, /Чистое охлаждение — Mix Cooling/);
+    if (mint) assert.match(idea.reasoning, /Мятно-травяная нота — Catmint/);
+    if (profile === 'berry') assert.ok(mint.percent >= 15);
+    assert.equal(idea.parts.reduce((sum, { percent }) => sum + percent, 0), 100);
+    assert.ok(idea.parts.every(({ id, percent }) => percent <= items.find((item) => item.id === id).cap));
+  }
+});
+
+test('Рецепт на шесть вкусов с длинными ID проходит экспорт и импорт', () => {
+  const state = initialState();
+  state.collection = altaiInventory().map((item, index) => ({ ...item, id: String(index).padEnd(60, 'x') }));
+  const ideas = recommendations({ items: state.collection, profile: 'unusual', pinned: [state.collection[4].id], onlyNew: true, limit: 50 });
+  const six = ideas.find((recipe) => recipe.parts.length === 6);
+  assert.ok(six?.id.length > 360);
+  state.favorites = [snapshot(six, byId(state.collection))];
+  assert.deepEqual(decodeBackup(encodeBackup(state)).favorites[0].parts, six.parts);
 });
 
 test('Отсутствие, ноль упаковок и удалённый вкус исключают неподходящие формулы', () => {

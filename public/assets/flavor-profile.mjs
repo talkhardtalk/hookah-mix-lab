@@ -8,7 +8,7 @@ const presets = [
   ['cream', 'сливоч сливк молок молоч йогур пломбир морожен чизкейк сгущ ваниль cream milk yogurt yoghurt vanilla cheesecake gelato', [4, .6, 1, 3.8], 65],
   ['bakery', 'печень бисквит пирог вафл торт попкорн злак мюсли рис крекер cookie biscuit cake waffle pastry popcorn cereal rice cracker', [3.3, .5, .7, 4], 60],
   ['nut', 'орех фисташ миндал фундук кокос кедр nut pistachio almond hazelnut coconut', [3.2, .5, .9, 3.9], 55],
-  ['herbal', 'трав алоэ лемонграс чай улун базилик тархун розмарин тимьян шалфей herbal aloe lemongrass tea oolong basil tarragon rosemary sage', [2.1, 1.4, 3.4, 3.4], 35],
+  ['herbal', 'трав лугов луг алоэ лемонграс чай улун базилик тархун розмарин тимьян шалфей herbal meadow aloe lemongrass tea oolong basil tarragon rosemary sage catmint', [2.1, 1.4, 3.4, 3.4], 35],
   ['floral', 'цветоч лаванд ромаш жасмин розов гибискус шафран floral lavender chamomile jasmine rose hibiscus saffron', [2.8, 1.2, 2.8, 3.6], 40],
   ['soda', 'лимонад газиров кола байкал тоник спритц lemonade soda cola tonic spritz', [3.8, 2.5, 3.4, 3.6], 70],
   ['cold', 'ментол холод лед мят кулер охлаж прохлад эвкалипт айс menthol cold ice mint cooling eucalyptus', [1.5, .4, 4.8, 3.8], 25],

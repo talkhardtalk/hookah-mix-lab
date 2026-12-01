@@ -1,5 +1,7 @@
 import { catalog, families, metrics } from './catalog.mjs';
 import { recipes } from './recipes.mjs';
+import { accentRules, pairingRules } from './mix-rules.mjs?v=mix-scenarios-1';
+import { isAromaticMint, isCoolingBooster, scenarioIdeas, scenarioRoleLabel } from './mix-scenarios.mjs?v=mix-scenarios-1';
 
 export const feedbackTags = {
   balanced: 'Сбалансированный', vivid: 'Яркий вкус', aroma: 'Удачное сочетание', aftertaste: 'Хорошее послевкусие',
@@ -34,19 +36,28 @@ export function coupleKey(a, b) {
 
 export function mixDetails(recipe, stock) {
   const snapshots = byId(recipe.items ?? []);
-  const ingredients = recipe.parts.map(({ id, percent }) => ({
-    ...(snapshots.get(id) ?? stock.get(id) ?? catalogById.get(id)), id, percent,
+  const ingredients = recipe.parts.map(({ id, percent, role }) => ({
+    ...(snapshots.get(id) ?? stock.get(id) ?? catalogById.get(id)), id, percent, role,
   })).sort((a, b) => b.percent - a.percent);
   const axes = Object.fromEntries(metricKeys.map((key) => {
     let value = ingredients.reduce((sum, item) => sum + (item.axes?.[key] ?? 2.5) * item.percent / 100, 0);
     if (key === 'fresh') {
-      const cooling = ingredients.find((item) => item.id === 'ice' || item.tags?.[0] === 'cold' || item.id === 'catmint');
-      if (cooling) value += Math.min(1.6, cooling.percent / (cooling.id === 'ice' ? 6 : 18));
+      const cooling = ingredients.reduce((sum, item) => sum + (isCoolingBooster(item) ? item.percent / 6 : 0), 0);
+      value += Math.min(1.6, cooling);
     }
     return [key, Math.min(5, Math.round(value * 10) / 10)];
   }));
   const notes = (ingredient) => ingredient.note || families[ingredient.tags?.[0]]?.aroma || ingredient.name || 'авторский аромат';
-  const text = `${ingredients.map((item, i) => `${i === 0 ? 'В основе' : i === 1 ? 'Дополнение' : 'Акцент'} — ${notes(item)}`).join('. ')}.`;
+  const role = (item, index) => {
+    const scenarioRole = scenarioRoleLabel(item.role);
+    if (scenarioRole) return scenarioRole;
+    if (isCoolingBooster(item)) return 'Охлаждение';
+    if (isAromaticMint(item)) return 'Мятная нота';
+    if (index === 0) return 'В основе';
+    if (index === 1) return 'Дополнение';
+    return item.percent > 12 ? 'Вкусовой слой' : 'Акцент';
+  };
+  const text = `${ingredients.map((item, i) => `${role(item, i)} — ${notes(item)}`).join('. ')}.`;
   return { ingredients, axes, text };
 }
 
@@ -128,44 +139,70 @@ export function personalization(recipe, learned, stock) {
   return .65 * (rating + bias + signal(learned.profiles, recipe.profile) * .35 + ratioSum / (ratioWeight + 5) * .65);
 }
 
-// У каждой схемы есть свои роли и объяснение перехода между ароматами.
-const patterns = [
-  ['fruit', ['fruit'], ['fruit', 'citrus', 'berry'], ['herbal', 'citrus', 'cream', 'cold'], 'Фруктовая основа даёт мякоть. Вторая нота добавляет контраст по кислоте или оттеняет спелый аромат.'],
-  ['berry', ['berry'], ['berry', 'fruit', 'soda'], ['citrus', 'candy', 'cream', 'cold'], 'Ягодная основа даёт терпкость. Сочная добавка делает переход между кислотой и сладостью мягче.'],
-  ['dessert', ['cream', 'bakery', 'nut'], ['cream', 'bakery', 'nut', 'berry'], ['candy', 'cream', 'nut', 'bakery'], 'Сливочная или зерновая основа связывает ароматы. Орех, ягоды или выпечка добавляют отдельный слой.'],
-  ['fresh', ['fruit', 'soda', 'herbal', 'berry'], ['citrus', 'herbal', 'soda', 'fruit'], ['cold', 'herbal', 'citrus'], 'Сочная или травяная основа удерживает вкус. Цитрус, зелень или холодок дают более свежий финиш.'],
-  ['unusual', ['cream', 'bakery', 'soda', 'herbal'], ['floral', 'berry', 'nut', 'herbal'], ['cream', 'citrus', 'candy'], 'Контрастная нота остаётся дополнением, поэтому исходный аромат сохраняется. Третий оттенок смягчает переход.'],
-  ['unusual', ['fruit'], ['bakery'], ['cream', 'nut'], 'Сочный фрукт даёт контраст сухим злакам или тесту. Сливочный либо ореховый акцент связывает их, как начинку и корж.'],
-  ['fresh', ['cream', 'soda'], ['cream', 'bakery', 'nut', 'candy', 'fruit'], ['cold'], 'Мягкая сладкая основа напоминает охлаждённый десерт. Небольшая доля холодка заметнее в послевкусии и сохраняет основной аромат.'],
-  ['fresh', ['fruit', 'soda', 'berry'], ['floral', 'candy'], ['cold'], 'Сочный вкус сохраняет ощущение напитка. Цветочная сладость смягчает финиш, а дозированный холодок добавляет прохладу.'],
-];
-
 const libraryFormulas = new Set(recipes.map((recipe) => signature(recipe.parts)));
+const accentOnly = new Map(Object.entries({ ice: 5, mint: 10, catmint: 12, lemongrass: 12, meadow: 12, honey: 10, butter: 10 }));
+const drinkNotes = ['herbal', 'soda', 'citrus', 'cold'];
 
-function hasTag(item, accepted) {
-  return item.tags.some((tag) => accepted.includes(tag));
+function mainGroup(item) {
+  return isCoolingBooster(item) ? 'cold' : item.tags[0];
 }
 
-function contrastScore(a, b) {
-  return 0.18 * Math.abs(a.axes.sweet - b.axes.sweet) + 0.08 * Math.abs(a.axes.acid - b.axes.acid);
+function isSuitableDessertBerry(item) {
+  return item.axes.acid <= 4.2 && !item.tags.some((tag) => drinkNotes.includes(tag));
 }
 
-function makeGenerated(base, other, accent, pattern, pinned) {
-  const [profile, , , , reasoning] = pattern;
-  if (base.id === other.id || accent?.id === base.id || accent?.id === other.id) return null;
-  if (!accent && pattern[3].length === 1 && pattern[3][0] === 'cold') return null;
-  if (accent?.tags.includes('cold') && [base, other].some((item) => item.id === 'ice' || item.id === 'mint' || item.id === 'catmint')) return null;
-  if (base.axes.acid > 4 && other.axes.acid > 4 && (!accent || accent.axes.sweet < 3.8)) return null;
-  if (base.axes.sweet > 4.2 && other.axes.sweet > 4.2 && (!accent || accent.axes.acid < 3.5)) return null;
-  const accentPct = accent ? Math.min(accent.id === 'ice' ? 5 : accent.tags.includes('cold') ? 15 : 20, accent.cap) : 0;
-  const second = Math.min(other.cap, accent ? 35 : 45);
-  const first = Math.min(base.cap, 100 - second - accentPct);
-  const remaining = 100 - first - second - accentPct;
-  const extraOther = Math.min(remaining, other.cap - second, first - second);
-  const extraAccent = remaining - extraOther;
-  if (extraAccent && (!accent || accent.id === 'ice' || accentPct + extraAccent > Math.min(accent.cap, 30))) return null;
-  const parts = [{ id: base.id, percent: first }, { id: other.id, percent: second + extraOther }];
-  if (accent) parts.push({ id: accent.id, percent: accentPct + extraAccent });
+function canPair(base, other, rule) {
+  if (base.id === other.id || accentOnly.has(other.id) || isCoolingBooster(other) || isAromaticMint(other)) return false;
+  if (!rule.companions.includes(mainGroup(other))) return false;
+  if (base.axes.acid >= 4 && other.axes.acid >= 4) return false;
+  if (base.axes.sweet > 4.2 && other.axes.sweet > 4.2) return false;
+  if (mainGroup(base) === 'cream' && mainGroup(other) === 'herbal') return other.tags.includes('cream');
+  if (rule.profile === 'dessert' && mainGroup(other) === 'berry') return isSuitableDessertBerry(other);
+  return true;
+}
+
+function accentFor(base, other, accent) {
+  const group = mainGroup(accent);
+  const rule = accentRules[group];
+  const pair = [base, other];
+  const groups = pair.map(mainGroup);
+  if (!rule || groups.includes(group) || !groups.every((host) => rule.hosts.includes(host))) return null;
+  const linked = (tag) => pair.some((item) => item.tags.includes(tag));
+  const acid = (base.axes.acid * 2 + other.axes.acid) / 3;
+  const sweet = (base.axes.sweet * 2 + other.axes.sweet) / 3;
+  switch (group) {
+    case 'cold': return pair.every((item) => item.axes.fresh < 4.25) ? rule : null;
+    case 'citrus': return acid < 3.15 && sweet >= 3.2 ? rule : null;
+    case 'herbal': return linked('herbal') && (!accent.tags.includes('cream') || linked('cream')) ? rule : null;
+    case 'floral': return (linked('floral') || linked('herbal')) && sweet < 3.9 ? rule : null;
+    case 'cream': return acid >= 2.6 || groups.includes('bakery') ? rule : null;
+    case 'berry': return acid <= 1.8 && isSuitableDessertBerry(accent) ? rule : null;
+    case 'candy': return sweet <= 3.55 || (acid >= 3.2 && sweet < 3.85) ? rule : null;
+    default: return rule;
+  }
+}
+
+function makeGenerated(base, other, rule, accent, pinned) {
+  const { profile } = rule;
+  const accentRule = accent ? accentFor(base, other, accent) : null;
+  if (accent && !accentRule) return null;
+  if (profile === 'fresh' && mainGroup(base) === 'fruit' && mainGroup(other) === 'fruit'
+    && ![base, other, accent].some((item) => item?.tags.some((tag) => drinkNotes.includes(tag)))) return null;
+
+  const accentPct = accentRule ? Math.min(accentRule.share, accent.cap, accentOnly.get(accent.id) ?? 100) : 0;
+  const acidLimit = other.axes.acid >= 4.2 ? (mainGroup(base) === 'cream' ? 18 : 26) : 100;
+  const lower = Math.max(rule.min, 100 - accentPct - base.cap);
+  const upper = Math.min(rule.max, other.cap, acidLimit, Math.floor((100 - accentPct) / 2));
+  if (lower > upper) return null;
+  const second = Math.min(upper, Math.max(lower, Math.round((rule.min + rule.max) / 2)));
+  const first = 100 - second - accentPct;
+  const blended = (axis) => (base.axes[axis] * first + other.axes[axis] * second + (accent ? accent.axes[axis] * accentPct : 0)) / 100;
+  const sweet = blended('sweet');
+  const acid = blended('acid');
+  if (sweet > 4.4 || (acid > 4 && sweet < 3.25)) return null;
+  if (second >= 35 && base.axes.body >= 4.5 && other.axes.body >= 4.5) return null;
+  const parts = [{ id: base.id, percent: first }, { id: other.id, percent: second }];
+  if (accent) parts.push({ id: accent.id, percent: accentPct });
   const code = signature(parts);
   if (libraryFormulas.has(code)) return null;
   const short = (item) => item.name.split(' — ')[0];
@@ -173,36 +210,44 @@ function makeGenerated(base, other, accent, pattern, pinned) {
   return {
     id: `generated:${code}`, profile, parts, source: 'generated',
     name: labels.map(short).join(' + '),
-    reasoning: accent ? reasoning : reasoning.split(/ Третий оттенок| Сливочный либо/)[0],
-    quality: 2.4 + contrastScore(base, other) + (accent ? .2 : .32),
+    reasoning: `Основа — ${base.name} (${first}%). Дополнение — ${other.name} (${second}%). Этот компонент ${rule.reason}.`
+      + (accent ? ` Акцент — ${accent.name} (${accentPct}%). Он ${accentRule.reason}.` : ''),
+    quality: 3.7 - Math.max(0, sweet - 3.9) * .4 - Math.max(0, acid - 3.4) * .4 - (accent ? .08 : 0),
   };
 }
 
 function* generated(available, pinned, profile, stock) {
   const selected = pinned.map((id) => stock.get(id));
-  for (const pattern of patterns) {
-    const [type, bases, companions, accents] = pattern;
-    if (profile && type !== profile) continue;
-    const basePool = available.filter((item) => item.cap >= 40 && hasTag(item, bases));
-    const companionPool = available.filter((item) => item.cap >= 25 && hasTag(item, companions));
-    const accentPool = available.filter((item) => hasTag(item, accents));
+  const anchorPool = available.filter((item) => item.cap >= 45 && !accentOnly.has(item.id) && !isCoolingBooster(item) && !isAromaticMint(item));
+  for (const rule of pairingRules) {
+    if (profile && rule.profile !== profile) continue;
+    const basePool = anchorPool.filter((item) => rule.bases.includes(mainGroup(item)));
+    const companionPool = available.filter((item) => item.cap >= rule.min && rule.companions.includes(mainGroup(item)));
     for (const base of basePool) {
       const missingBase = selected.filter((item) => item.id !== base.id);
       for (const other of missingBase.length === 2 ? missingBase : companionPool) {
-        if (base.id === other.id || other.cap < 25 || !hasTag(other, companions)) continue;
+        if (!canPair(base, other, rule)) continue;
         const missing = missingBase.filter((item) => item.id !== other.id);
         if (missing.length === 0) {
-          const pair = makeGenerated(base, other, null, pattern, pinned);
+          const pair = makeGenerated(base, other, rule, null, pinned);
           if (pair) yield pair;
         }
-        for (const accent of missing.length ? missing : accentPool) {
-          if (!hasTag(accent, accents)) continue;
-          const triple = makeGenerated(base, other, accent, pattern, pinned);
+        for (const accent of missing.length ? missing : available) {
+          if (accent.id === base.id || accent.id === other.id) continue;
+          const triple = makeGenerated(base, other, rule, accent, pinned);
           if (triple) yield triple;
         }
       }
     }
   }
+}
+
+function* newIdeas(available, pinned, required, profile, stock) {
+  for (const idea of scenarioIdeas(available, pinned, profile)) {
+    const code = signature(idea.parts);
+    if (!libraryFormulas.has(code)) yield { ...idea, id: `generated:${code}`, source: 'generated' };
+  }
+  yield* generated(available, required, profile, stock);
 }
 
 export function recommendations({ items, custom = [], reviews = [], pinned = [], profile = '', limit = 8, random = false, onlyNew = false, seen = [] }) {
@@ -218,7 +263,8 @@ export function recommendations({ items, custom = [], reviews = [], pinned = [],
   const required = pinned.length ? pinned : (random || onlyNew) && available.length
     ? [available[Math.floor(Math.random() * available.length)].id] : [];
   const proposals = new Map();
-  for (const recipe of generated(required.length ? available : [], required, profile, stock)) {
+  const ideas = required.length ? newIdeas(available, pinned, required, profile, stock) : [];
+  for (const recipe of ideas) {
     const key = signature(recipe.parts, false);
     if (used.has(key)) continue;
     const old = proposals.get(key);
@@ -237,7 +283,9 @@ export function recommendations({ items, custom = [], reviews = [], pinned = [],
     }
   }
   if (random) {
-    const pool = candidates.map(({ recipe, score }) => ({ recipe, weight: Math.exp(Math.min(2, score - 4)) }));
+    const best = candidates.reduce((max, { score }) => Math.max(max, score), -Infinity);
+    const pool = candidates.filter(({ score }) => score >= best - .7)
+      .map(({ recipe, score }) => ({ recipe, weight: Math.exp(score - best) }));
     let draw = Math.random() * pool.reduce((sum, candidate) => sum + candidate.weight, 0);
     const result = pool.find((candidate) => (draw -= candidate.weight) < 0) ?? pool.at(-1);
     return result ? [result.recipe] : [];
@@ -252,7 +300,7 @@ export function recommendations({ items, custom = [], reviews = [], pinned = [],
   };
   seen.forEach(record);
   const novelty = ({ recipe, score }) => score - recipe.parts.reduce((penalty, part) =>
-    penalty + (pinned.includes(part.id) ? 0 : (frequencies.get(part.id) ?? 0) * .42), 0)
+    penalty + (pinned.includes(part.id) ? 0 : (frequencies.get(part.id) ?? 0) * .42), 0) * (3 / Math.max(3, recipe.parts.length))
     - (frequencies.get(recipe.profile) ?? 0) * .11;
   while (output.length < limit && candidates.length) {
     candidates.sort((a, b) => novelty(b) - novelty(a));

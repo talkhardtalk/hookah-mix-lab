@@ -1,5 +1,5 @@
 import { families, metrics, profiles } from './catalog.mjs';
-import { feedbackTags, isAvailable, learn, mixDetails, signal, signature } from './engine.mjs';
+import { feedbackTags, isAvailable, learn, mixDetails, signal, signature } from './engine.mjs?v=mix-scenarios-1';
 import { recipes } from './recipes.mjs';
 
 const icons = {
@@ -110,12 +110,12 @@ export function recipeCard(recipe, state, stock, canUse, { showNextRandom = fals
   return `<article class="recipe-card" style="--accent:${profile.color}">
     <div class="recipe-top"><span class="recipe-profile"><i></i>${profile.name}</span><button class="icon-button favorite${saved ? ' active' : ''}" data-action="favorite" data-id="${safe(recipe.id)}" aria-pressed="${saved}" aria-label="${saved ? 'Удалить из избранного' : 'Добавить в избранное'}">${icon('heart')}</button></div>
     <h3>${safe(recipe.name)}</h3>
-    <div class="recipe-status${reviews.length ? ' scored' : ''}">${reviews.length ? `${icon('star')} ${fmt(rating)} · ${ratingCount(reviews.length)}` : `${icon('flask')} Экспериментальный${recipe.source === 'generated' ? ' · Новая идея' : recipe.source === 'custom' ? ' · Свой рецепт' : ''}`}</div>
+    <div class="recipe-status${reviews.length ? ' scored' : ''}">${reviews.length ? `${icon('star')} ${fmt(rating)} · ${ratingCount(reviews.length)}` : `${icon('flask')} ${recipe.source === 'generated' ? 'Гипотеза · Новая идея' : recipe.source === 'custom' ? 'Экспериментальный · Свой рецепт' : 'Экспериментальный'}`}</div>
     <div class="ratio" aria-label="Пропорции">${ingredients.map((item, index) => `<span style="--ratio:${item.percent};--part-color:${palette[index]}"></span>`).join('')}</div>
     <ul class="ingredients">${ingredients.map((item, index) => `<li><i style="--part-color:${palette[index]}"></i><span>${safe(item.name || 'Удалённый вкус')}</span><b>${item.percent}%</b></li>`).join('')}</ul>
     <p class="recipe-text">${safe(text)}</p>
     ${axesBars(axes)}
-    <details class="why"><summary>Почему сочетаются</summary><p>${safe(recipe.reasoning || 'Совместимость этого авторского рецепта можно уточнить после оценки.')}</p></details>
+    <details class="why"><summary>${recipe.source === 'generated' ? 'Почему это может сработать' : 'Почему сочетаются'}</summary><p>${safe(recipe.reasoning || 'Совместимость этого авторского рецепта можно уточнить после оценки.')}</p></details>
     <div class="recipe-actions">${showNextRandom ? `<button class="button secondary" data-action="next-random">${icon('shuffle')} Ещё случайный</button>` : ''}<button class="button compact" data-action="review" data-id="${safe(recipe.id)}" aria-label="Оценить — ${safe(recipe.name)}">${icon('star')} Оценить</button></div>
     ${canUse ? '' : '<p class="stock-warning">Часть ингредиентов сейчас отсутствует.</p>'}</article>`;
 }

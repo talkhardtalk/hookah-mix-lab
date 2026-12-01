@@ -1,5 +1,6 @@
 import { catalog, families, metrics, profiles } from './catalog.mjs';
-import { feedbackTags, isPositiveTag } from './engine.mjs';
+import { feedbackTags, isPositiveTag } from './engine.mjs?v=mix-scenarios-1';
+import { scenarioRoleLabel } from './mix-scenarios.mjs?v=mix-scenarios-1';
 
 export const FORMAT = 'hookah-mix-lab';
 export const VERSION = 3;
@@ -41,7 +42,7 @@ function flag(value, label) {
 }
 
 function id(value, label) {
-  if (typeof value !== 'string' || !/^[a-z0-9][a-z0-9:+-]{0,359}$/i.test(value)) fail(label);
+  if (typeof value !== 'string' || !/^[a-z0-9][a-z0-9:+-]{0,399}$/i.test(value)) fail(label);
   return value;
 }
 
@@ -91,7 +92,10 @@ function recipe(raw) {
   const value = object(raw, 'рецепт');
   const parts = list(value.parts, 'состав', 6).map((part) => {
     object(part, 'ингредиент');
-    return { id: flavorId(part.id), percent: number(part.percent, 'доля', 1, 99, true) };
+    const normalized = { id: flavorId(part.id), percent: number(part.percent, 'доля', 1, 99, true) };
+    if (part.role === undefined) return normalized;
+    if (typeof part.role !== 'string' || !scenarioRoleLabel(part.role)) fail('роль ингредиента');
+    return { ...normalized, role: part.role };
   });
   const partIds = unique(parts.map((part) => part.id), 'повторяющийся ингредиент');
   if (parts.length < 2 || parts.reduce((sum, part) => sum + part.percent, 0) !== 100) fail('сумма долей');
