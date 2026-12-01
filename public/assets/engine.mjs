@@ -1,7 +1,8 @@
 import { catalog, families, metrics } from './catalog.mjs';
 import { recipes } from './recipes.mjs';
 import { accentRules, pairingRules } from './mix-rules.mjs?v=mix-scenarios-1';
-import { isAromaticMint, isCoolingBooster, scenarioIdeas, scenarioRoleLabel } from './mix-scenarios.mjs?v=mix-scenarios-1';
+import { isAromaticMint, isCoolingBooster, scenarioIdeas, scenarioRoleLabel } from './mix-scenarios.mjs?v=mix-names-1';
+import { pairMixName } from './mix-names.mjs?v=mix-names-1';
 
 export const feedbackTags = {
   balanced: 'Сбалансированный', vivid: 'Яркий вкус', aroma: 'Удачное сочетание', aftertaste: 'Хорошее послевкусие',
@@ -182,7 +183,7 @@ function accentFor(base, other, accent) {
   }
 }
 
-function makeGenerated(base, other, rule, accent, pinned) {
+function makeGenerated(base, other, rule, accent) {
   const { profile } = rule;
   const accentRule = accent ? accentFor(base, other, accent) : null;
   if (accent && !accentRule) return null;
@@ -205,11 +206,9 @@ function makeGenerated(base, other, rule, accent, pinned) {
   if (accent) parts.push({ id: accent.id, percent: accentPct });
   const code = signature(parts);
   if (libraryFormulas.has(code)) return null;
-  const short = (item) => item.name.split(' — ')[0];
-  const labels = accent && pinned.includes(accent.id) && !pinned.includes(other.id) ? [base, accent] : [base, other];
   return {
     id: `generated:${code}`, profile, parts, source: 'generated',
-    name: labels.map(short).join(' + '),
+    name: pairMixName(profile, base, other, accent),
     reasoning: `Основа — ${base.name} (${first}%). Дополнение — ${other.name} (${second}%). Этот компонент ${rule.reason}.`
       + (accent ? ` Акцент — ${accent.name} (${accentPct}%). Он ${accentRule.reason}.` : ''),
     quality: 3.7 - Math.max(0, sweet - 3.9) * .4 - Math.max(0, acid - 3.4) * .4 - (accent ? .08 : 0),
@@ -229,12 +228,12 @@ function* generated(available, pinned, profile, stock) {
         if (!canPair(base, other, rule)) continue;
         const missing = missingBase.filter((item) => item.id !== other.id);
         if (missing.length === 0) {
-          const pair = makeGenerated(base, other, rule, null, pinned);
+          const pair = makeGenerated(base, other, rule, null);
           if (pair) yield pair;
         }
         for (const accent of missing.length ? missing : available) {
           if (accent.id === base.id || accent.id === other.id) continue;
-          const triple = makeGenerated(base, other, rule, accent, pinned);
+          const triple = makeGenerated(base, other, rule, accent);
           if (triple) yield triple;
         }
       }

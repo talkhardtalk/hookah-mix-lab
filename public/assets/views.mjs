@@ -1,5 +1,5 @@
 import { families, metrics, profiles } from './catalog.mjs';
-import { feedbackTags, isAvailable, learn, mixDetails, signal, signature } from './engine.mjs?v=mix-scenarios-1';
+import { feedbackTags, isAvailable, learn, mixDetails, signal, signature } from './engine.mjs?v=mix-names-1';
 import { recipes } from './recipes.mjs';
 
 const icons = {

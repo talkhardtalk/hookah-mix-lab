@@ -1,6 +1,6 @@
 import { families, metrics, profiles } from './catalog.mjs';
-import { isAvailable } from './engine.mjs?v=mix-scenarios-1';
-import { empty, icon, safe, searchBox } from './views.mjs?v=mix-scenarios-1';
+import { isAvailable } from './engine.mjs?v=mix-names-1';
+import { empty, icon, safe, searchBox } from './views.mjs?v=mix-names-1';
 
 export function dialogFrame(title, subtitle, content) {
   return `<div class="modal-top"><div><h2 id="dialog-title">${safe(title)}</h2>${subtitle ? `<p>${safe(subtitle)}</p>` : ''}</div><button class="icon-button" data-action="close" aria-label="Закрыть">${icon('close')}</button></div>${content}`;

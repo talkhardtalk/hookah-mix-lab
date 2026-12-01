@@ -1,6 +1,7 @@
 import { catalog, families, metrics, profiles } from './catalog.mjs';
-import { feedbackTags, isPositiveTag } from './engine.mjs?v=mix-scenarios-1';
-import { scenarioRoleLabel } from './mix-scenarios.mjs?v=mix-scenarios-1';
+import { feedbackTags, isPositiveTag } from './engine.mjs?v=mix-names-1';
+import { scenarioRoleLabel } from './mix-scenarios.mjs?v=mix-names-1';
+import { normalizeGeneratedTitle } from './mix-names.mjs?v=mix-names-1';
 
 export const FORMAT = 'hookah-mix-lab';
 export const VERSION = 3;
@@ -103,9 +104,11 @@ function recipe(raw) {
   const snapshotIds = unique(items.map((entry) => entry.id), 'снимок состава');
   if (items.length !== parts.length || !partIds.every((key) => snapshotIds.includes(key))) fail('снимок состава');
   if (!['custom', 'library', 'generated'].includes(value.source)) fail('источник рецепта');
+  const profile = known(value.profile, profiles, 'профиль');
+  const name = string(value.name, 'название рецепта', 190, true);
   return {
-    id: id(value.id, 'идентификатор рецепта'), name: string(value.name, 'название рецепта', 190, true),
-    profile: known(value.profile, profiles, 'профиль'), parts, items, source: value.source,
+    id: id(value.id, 'идентификатор рецепта'), name: normalizeGeneratedTitle({ name, profile, parts, source: value.source }, items),
+    profile, parts, items, source: value.source,
     reasoning: string(value.reasoning, 'объяснение сочетания', 1500),
   };
 }

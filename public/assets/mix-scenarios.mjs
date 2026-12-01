@@ -119,7 +119,7 @@ function buildIdea(profile, name, intention, core, mint, cooling) {
   const quality = 4.22 + (soft && isPear(soft.item) ? .1 : 0) - shift * .015
     - Math.max(0, acid - 3.4) * .35 - Math.max(0, sweet - 3.9) * .35;
   return {
-    name: `${name} · ${core[0].item.name}`, profile, quality,
+    name, profile, quality,
     parts: components.map(({ key, item, percent }) => ({ id: item.id, percent, role: key })),
     reasoning: `${intention} ${components.map(({ key, item, percent }) => `${roles[key].label} — ${item.name} (${percent}%).`).join(' ')}`,
   };

@@ -112,6 +112,42 @@ test('Два закреплённых вкуса, выбранный профи�
   }
 });
 
+function generatedMix(profile, ids) {
+  const key = [...ids].sort().join('+');
+  const ideas = recommendations({ items: catalog, profile, pinned: ids.slice(0, 2), onlyNew: true, limit: 60 });
+  const idea = ideas.find(({ parts }) => signature(parts, false) === key);
+  assert.ok(idea, key);
+  return idea;
+}
+
+test('Простые и многослойные идеи получают заголовки по вкусу', () => {
+  const lemonade = generatedMix('berry', ['blackberry', 'baikal', 'mint']);
+  const tea = generatedMix('unusual', ['blackberry', 'oolong', 'meadow', 'pear']);
+  assert.equal(lemonade.name, 'Ежевично-травяной лимонад с мятой');
+  assert.equal(tea.name, 'Лесной фруктовый чай');
+});
+
+test('Прежние заголовки обновляются в избранном и журнале с сохранением состава и оценки', () => {
+  const state = initialState();
+  const lemonade = snapshot(generatedMix('berry', ['blackberry', 'baikal', 'mint']), stock);
+  const tea = snapshot(generatedMix('unusual', ['blackberry', 'oolong', 'meadow', 'pear']), stock);
+  const custom = { ...lemonade, id: 'my-lemonade', name: 'Авторский + вариант', source: 'custom' };
+  state.favorites = [
+    { ...lemonade, name: 'Ежевичный лимонад (Dark) + Baikal Loved' },
+    { ...tea, name: `${tea.name} · ${stock.get(tea.parts[0].id).name}` },
+  ];
+  state.reviews = [{ id: 'review-old', recipe: state.favorites[1], rating: 4, date: '2026-12-01T10:00:00.000Z' }];
+  state.custom = [custom];
+  state.collection = state.collection.filter(({ id }) => id !== 'blackberry');
+
+  const restored = decodeBackup(encodeBackup(state));
+  assert.deepEqual(restored.favorites.map(({ id, name, parts }) => ({ id, name, parts })),
+    [lemonade, tea].map(({ id, name, parts }) => ({ id, name, parts })));
+  assert.equal(restored.reviews[0].recipe.name, tea.name);
+  assert.equal(restored.reviews[0].rating, 4);
+  assert.equal(restored.custom[0].name, custom.name);
+});
+
 test('Генератор отклоняет вкусы без подходящей пары и два резких кислых вкуса', () => {
   const options = { items: catalog, onlyNew: true };
   assert.deepEqual(recommendations({ ...options, pinned: ['cookie', 'lemongrass'] }), []);

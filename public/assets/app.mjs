@@ -1,10 +1,10 @@
 import { catalog, families, metrics } from './catalog.mjs';
-import { byId, hasStock, isAvailable, recommendations, snapshot } from './engine.mjs?v=mix-scenarios-1';
+import { byId, hasStock, isAvailable, recommendations, snapshot } from './engine.mjs?v=mix-names-1';
 import { recipes } from './recipes.mjs';
 import { suggestFlavorProfile } from './flavor-profile.mjs?v=mix-scenarios-1';
-import { decodeBackup, encodeBackup, initialState, stateRepository } from './storage.mjs?v=mix-scenarios-1';
-import { dialogFrame, itemDialog, pickerDialog, pickerList, recipeDialog, recipeLine, recipePickerDialog, recipePickerList, reviewDialog } from './dialogs.mjs?v=mix-scenarios-1';
-import { collectionPage, empty, historyPage, icon, libraryPage, mixPage, nav, pages, rail, recipeCard, statsPage, stockCard, topbar } from './views.mjs?v=mix-scenarios-1';
+import { decodeBackup, encodeBackup, initialState, stateRepository } from './storage.mjs?v=mix-names-1';
+import { dialogFrame, itemDialog, pickerDialog, pickerList, recipeDialog, recipeLine, recipePickerDialog, recipePickerList, reviewDialog } from './dialogs.mjs?v=mix-names-1';
+import { collectionPage, empty, historyPage, icon, libraryPage, mixPage, nav, pages, rail, recipeCard, statsPage, stockCard, topbar } from './views.mjs?v=mix-names-1';
 
 const $ = (selector) => document.querySelector(selector);
 const main = $('#main');
