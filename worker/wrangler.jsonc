@@ -1,0 +1,10 @@
+{
+  "name": "hookah-mix-lab-profile",
+  "main": "profile.mjs",
+  "compatibility_date": "2026-12-01",
+  "vars": { "SITE_ORIGIN": "https://talkhardtalk.github.io" },
+  "durable_objects": {
+    "bindings": [{ "name": "SHARED_PROFILE", "class_name": "SharedProfile" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["SharedProfile"] }]
+}

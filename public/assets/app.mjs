@@ -3,13 +3,15 @@ import { byId, hasStock, isAvailable, recommendations, snapshot } from './engine
 import { recipes } from './recipes.mjs';
 import { suggestFlavorProfile } from './flavor-profile.mjs?v=mix-scenarios-1';
 import { decodeBackup, encodeBackup, initialState, stateRepository } from './storage.mjs?v=mix-names-1';
-import { dialogFrame, itemDialog, pickerDialog, pickerList, recipeDialog, recipeLine, recipePickerDialog, recipePickerList, reviewDialog } from './dialogs.mjs?v=mix-names-1';
-import { collectionPage, empty, historyPage, icon, libraryPage, mixPage, nav, pages, rail, recipeCard, statsPage, stockCard, topbar } from './views.mjs?v=mix-names-1';
+import { sharedProfileRepository } from './shared-profile.mjs?v=shared-profile-1';
+import { dialogFrame, itemDialog, pickerDialog, pickerList, recipeDialog, recipeLine, recipePickerDialog, recipePickerList, reviewDialog } from './dialogs.mjs?v=shared-profile-1';
+import { collectionPage, empty, historyPage, icon, libraryPage, mixPage, nav, pages, rail, recipeCard, statsPage, stockCard, topbar } from './views.mjs?v=shared-profile-1';
 
 const $ = (selector) => document.querySelector(selector);
 const main = $('#main');
 const modal = $('#modal');
 const PAGE_SIZE = 12;
+const sharedProfile = sharedProfileRepository($('meta[name="hookah-profile-url"]')?.content);
 const ui = {
   stockQuery: '', stockTab: 'all', libraryTab: 'all', libraryQuery: '', libraryProfile: '', stockOnly: false,
   limit: PAGE_SIZE, mode: 'initial', results: [], moreResults: false, visibleRecipes: new Map(), modal: null,
@@ -18,8 +20,12 @@ const ui = {
 let state;
 let noticeTimer;
 let persisted = true;
+let sharedReady = false;
+let sharedReading = false;
+let sharedSaving = false;
+let sharedPending;
 try {
-  state = stateRepository.read();
+  state = sharedProfile ? initialState() : stateRepository.read();
 } catch {
   state = initialState();
   notify('Сохранённые данные недоступны. Можно восстановить их из JSON-копии.');
@@ -57,6 +63,16 @@ function mergeChanges(base, next, latest) {
 }
 
 function commit(next, message, replace = false) {
+  if (sharedProfile) {
+    if (!sharedReady) {
+      notify('Общий профиль пока недоступен. Изменения не сохранены.');
+      return;
+    }
+    state = next;
+    sharedPending = { state: next, message };
+    void saveSharedProfile();
+    return;
+  }
   const before = state;
   state = next;
   try {
@@ -71,6 +87,50 @@ function commit(next, message, replace = false) {
   } catch {
     persisted = false;
     notify('Изменения действуют до закрытия страницы. Экспортируй данные, чтобы их сохранить.');
+  }
+}
+
+async function saveSharedProfile() {
+  if (sharedSaving || !sharedPending) return;
+  sharedSaving = true;
+  const pending = sharedPending;
+  try {
+    await sharedProfile.write(pending.state);
+    if (sharedPending === pending) {
+      sharedPending = undefined;
+      if (pending.message) notify(pending.message);
+    }
+  } catch {
+    if (sharedPending === pending) notify('Не удалось сохранить общий профиль. Сайт повторит попытку.');
+  } finally {
+    sharedSaving = false;
+    if (sharedPending && sharedPending !== pending) void saveSharedProfile();
+  }
+}
+
+async function refreshSharedProfile({ initial = false } = {}) {
+  if (!sharedProfile || sharedReading || modal.open) return;
+  if (sharedPending) {
+    void saveSharedProfile();
+    return;
+  }
+  sharedReading = true;
+  const before = state;
+  try {
+    const next = await sharedProfile.read();
+    if (state !== before || modal.open) return;
+    const changed = !sharedReady || JSON.stringify(next) !== JSON.stringify(state);
+    sharedReady = true;
+    if (!changed) return;
+    state = next;
+    if (!initial) {
+      recalculate();
+      render();
+    }
+  } catch {
+    if (!sharedReady) notify('Общий профиль пока недоступен. Сайт повторит попытку.');
+  } finally {
+    sharedReading = false;
   }
 }
 
@@ -142,6 +202,10 @@ function render() {
   $('#topbar').innerHTML = topbar(page, state.collection.filter(isAvailable).length);
   document.title = page === 'mix' ? 'Hookah Mix Lab' : `${pages[page].title} · Hookah Mix Lab`;
   ui.visibleRecipes = new Map();
+  if (sharedProfile && !sharedReady) {
+    main.innerHTML = empty('Общий профиль пока недоступен', 'Сайт повторит подключение автоматически.', 'box', '<button class="button secondary" data-action="retry-profile">Обновить</button>');
+    return;
+  }
   switch (page) {
     case 'mix':
       main.innerHTML = mixPage(state, items);
@@ -159,7 +223,7 @@ function render() {
       main.innerHTML = historyPage(state, items);
       break;
     case 'stats':
-      main.innerHTML = statsPage(state, items);
+      main.innerHTML = statsPage(state, items, Boolean(sharedProfile));
       break;
   }
 }
@@ -234,7 +298,8 @@ function confirmDelete(kind, id, name) {
 
 function confirmImport(next) {
   const count = `${next.collection.length} вкусов, ${next.custom.length} своих рецептов и ${next.reviews.length} оценок.`;
-  showModal(dialogFrame('Импорт данных', count, '<p class="confirm-copy">Резервная копия заменит данные в этом браузере.</p><div class="modal-actions"><button class="button secondary" data-action="close">Отмена</button><button class="button primary" data-action="confirm-import">Заменить данные</button></div>'), { kind: 'import', next });
+  const destination = sharedProfile ? 'в общем профиле сайта' : 'в этом браузере';
+  showModal(dialogFrame('Импорт данных', count, `<p class="confirm-copy">Резервная копия заменит данные ${destination}.</p><div class="modal-actions"><button class="button secondary" data-action="close">Отмена</button><button class="button primary" data-action="confirm-import">Заменить данные</button></div>`), { kind: 'import', next });
 }
 
 function exportData() {
@@ -264,6 +329,7 @@ function changePins(pinned) {
 
 const actions = {
   close: closeModal,
+  'retry-profile'() { void refreshSharedProfile(); },
   pick(button) {
     const slot = Number(button.dataset.id);
     showModal(pickerDialog(), { kind: 'pick', slot });
@@ -571,13 +637,23 @@ window.addEventListener('hashchange', () => {
   if (!modal.open) main.focus({ preventScroll: true });
 });
 window.addEventListener('storage', () => {
-  if (modal.open || !persisted) return;
+  if (sharedProfile || modal.open || !persisted) return;
   try {
     state = stateRepository.read();
     recalculate();
     render();
   } catch { notify('Не удалось обновить данные из другой вкладки.'); }
 });
+
+if (sharedProfile) {
+  main.innerHTML = '<p class="empty" role="status">Загружаем общий профиль…</p>';
+  await refreshSharedProfile({ initial: true });
+  const refreshWhenVisible = () => { if (!document.hidden) void refreshSharedProfile(); };
+  document.addEventListener('visibilitychange', refreshWhenVisible);
+  window.addEventListener('pageshow', refreshWhenVisible);
+  window.addEventListener('online', refreshWhenVisible);
+  window.setInterval(refreshWhenVisible, 15000);
+}
 
 recalculate();
 render();

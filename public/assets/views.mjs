@@ -172,7 +172,7 @@ export function historyPage(state, stock) {
     }).join('')}</div>` : empty('Пока нет оценок', 'Оцени опробованный микс в карточке рецепта.', 'book', '<a class="button secondary" href="#base">Открыть рецепты</a>')}`;
 }
 
-export function statsPage(state, stock) {
+export function statsPage(state, stock, shared = false) {
   const learned = learn(state.reviews, stock);
   const rating = state.reviews.length ? fmt(state.reviews.reduce((sum, review) => sum + review.rating, 0) / state.reviews.length) : '—';
   const chart = Object.entries(profiles).map(([id, profile]) => {
@@ -196,6 +196,6 @@ export function statsPage(state, stock) {
   <section class="panel stats-panel"><h2>Вкусы с положительными оценками</h2>${favorites.length ? `<ul class="stat-list">${favorites.map(([item]) => `<li>${safe(item.name)}<small>${safe(item.brand)}</small></li>`).join('')}</ul>` : '<p>Здесь появятся вкусы с высокой личной оценкой или несколькими удачными отзывами о миксах.</p>'}</section>
   <section class="panel stats-panel"><h2>Удачные сочетания</h2>${pairs.length ? `<ul class="stat-list">${pairs.map(([id]) => `<li>${safe(pairName(id))}</li>`).join('')}</ul>` : '<p>Пары появятся после нескольких удачных оценок.</p>'}</section>
   ${notes.length ? `<section class="panel stats-panel"><h2>Частые впечатления</h2><ul class="stat-list">${notes.map(([tag, count]) => `<li>${feedbackTags[tag]} <small>${count}</small></li>`).join('')}</ul></section>` : ''}</div>
-  <section class="panel data-panel"><div><h2>Перенос данных</h2><p>JSON-копия содержит коллекцию, рецепты, оценки, избранное и настройки.</p></div>
+  <section class="panel data-panel"><div><h2>Перенос данных</h2>${shared ? '<p>Коллекция, оценки и избранное общие для всех, кто открывает сайт.</p>' : ''}<p>JSON-копия содержит коллекцию, рецепты, оценки, избранное и настройки.</p></div>
   <div class="data-actions"><button class="button secondary" data-action="export">${icon('download')} Экспорт</button><button class="button secondary" data-action="import">${icon('upload')} Импорт</button><input type="file" id="backup-file" accept=".json,application/json" hidden></div></section>`;
 }
