@@ -33,3 +33,28 @@ test('Ошибки общего профиля отличимы от пусто�
   await assert.rejects(repository.read(), /503/);
   await assert.rejects(repository.write(initialState()), /503/);
 });
+
+test('Копия общего профиля сохраняется для того же адреса и читается только после проверки данных', (t) => {
+  const storage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const entries = new Map();
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem: (key) => entries.get(key) ?? null,
+    setItem: (key, value) => entries.set(key, value),
+  } });
+  t.after(() => {
+    if (storage) Object.defineProperty(globalThis, 'localStorage', storage);
+    else delete globalThis.localStorage;
+  });
+
+  const snapshot = initialState();
+  snapshot.collection[0].packs = 3;
+  const repository = sharedProfileRepository(endpoint);
+  assert.equal(repository.readCached(), null);
+  repository.cache(snapshot);
+  assert.deepEqual(sharedProfileRepository(endpoint).readCached(), snapshot);
+  assert.equal(sharedProfileRepository('https://other.example.test/api/profile').readCached(), null);
+
+  const [key] = entries.keys();
+  entries.set(key, '{"collection":[]}');
+  assert.equal(repository.readCached(), null);
+});

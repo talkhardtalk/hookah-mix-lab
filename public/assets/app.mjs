@@ -3,7 +3,7 @@ import { byId, hasStock, isAvailable, recommendations, snapshot } from './engine
 import { recipes } from './recipes.mjs';
 import { suggestFlavorProfile } from './flavor-profile.mjs?v=mix-scenarios-1';
 import { decodeBackup, encodeBackup, initialState, stateRepository } from './storage.mjs?v=mix-names-1';
-import { sharedProfileRepository } from './shared-profile.mjs?v=shared-profile-1';
+import { sharedProfileRepository } from './shared-profile.mjs?v=shared-profile-cache-1';
 import { dialogFrame, itemDialog, pickerDialog, pickerList, recipeDialog, recipeLine, recipePickerDialog, recipePickerList, reviewDialog } from './dialogs.mjs?v=shared-profile-1';
 import { collectionPage, empty, historyPage, icon, libraryPage, mixPage, nav, pages, rail, recipeCard, statsPage, stockCard, topbar } from './views.mjs?v=shared-profile-1';
 
@@ -12,6 +12,12 @@ const main = $('#main');
 const modal = $('#modal');
 const PAGE_SIZE = 12;
 const sharedProfile = sharedProfileRepository($('meta[name="hookah-profile-url"]')?.content);
+const profileEditControls = [
+  ...['pick', 'unpin', 'profile', 'favorite', 'new-item', 'edit-item', 'toggle-stock', 'new-recipe',
+    'choose-recipe-to-edit', 'review', 'edit-review', 'import'].map((action) => `[data-action="${action}"]`),
+  '#only-new', '#backup-file',
+].join(', ');
+const retryProfileButton = '<button class="button secondary" data-action="retry-profile">Обновить</button>';
 const ui = {
   stockQuery: '', stockTab: 'all', libraryTab: 'all', libraryQuery: '', libraryProfile: '', stockOnly: false,
   limit: PAGE_SIZE, mode: 'initial', results: [], moreResults: false, visibleRecipes: new Map(), modal: null,
@@ -20,12 +26,14 @@ const ui = {
 let state;
 let noticeTimer;
 let persisted = true;
+let sharedStarting = Boolean(sharedProfile);
 let sharedReady = false;
 let sharedReading = false;
 let sharedSaving = false;
 let sharedPending;
+let sharedSnapshot = sharedProfile?.readCached();
 try {
-  state = sharedProfile ? initialState() : stateRepository.read();
+  state = sharedProfile ? sharedSnapshot ?? initialState() : stateRepository.read();
 } catch {
   state = initialState();
   notify('Сохранённые данные недоступны. Можно восстановить их из JSON-копии.');
@@ -69,7 +77,7 @@ function commit(next, message, replace = false) {
       return;
     }
     state = next;
-    sharedPending = { state: next, message };
+    sharedPending = { state: next, message, replacement: replace ? next : sharedPending?.replacement };
     void saveSharedProfile();
     return;
   }
@@ -96,9 +104,13 @@ async function saveSharedProfile() {
   const pending = sharedPending;
   try {
     await sharedProfile.write(pending.state);
+    sharedSnapshot = pending.state;
+    sharedProfile.cache(sharedSnapshot);
     if (sharedPending === pending) {
       sharedPending = undefined;
       if (pending.message) notify(pending.message);
+    } else if (sharedPending.replacement === pending.replacement) {
+      sharedPending.replacement = undefined;
     }
   } catch {
     if (sharedPending === pending) notify('Не удалось сохранить общий профиль. Сайт повторит попытку.');
@@ -109,29 +121,32 @@ async function saveSharedProfile() {
 }
 
 async function refreshSharedProfile({ initial = false } = {}) {
-  if (!sharedProfile || sharedReading || modal.open) return;
-  if (sharedPending) {
-    void saveSharedProfile();
-    return;
-  }
+  if (!sharedProfile || sharedReading || sharedSaving || modal.open) return;
   sharedReading = true;
   const before = state;
-  try {
-    const next = await sharedProfile.read();
-    if (state !== before || modal.open) return;
-    const changed = !sharedReady || JSON.stringify(next) !== JSON.stringify(state);
-    sharedReady = true;
-    if (!changed) return;
-    state = next;
-    if (!initial) {
-      recalculate();
-      render();
+  const snapshotBeforeRead = sharedSnapshot;
+  const next = await sharedProfile.read().catch(() => null);
+  sharedReading = false;
+  if (state !== before || sharedSnapshot !== snapshotBeforeRead || sharedSaving || modal.open) return;
+
+  const wasReady = sharedReady;
+  sharedReady = next !== null;
+  if (next) {
+    if (sharedPending && !sharedPending.replacement) {
+      sharedPending.state = mergeChanges(sharedSnapshot, sharedPending.state, next);
     }
-  } catch {
-    if (!sharedReady) notify('Общий профиль пока недоступен. Сайт повторит попытку.');
-  } finally {
-    sharedReading = false;
+    sharedSnapshot = next;
+    sharedProfile.cache(sharedSnapshot);
+    state = sharedPending?.state ?? next;
+  } else if (sharedSnapshot) {
+    state = sharedSnapshot;
   }
+  const updated = state !== before && JSON.stringify(state) !== JSON.stringify(before);
+  if (!initial && (wasReady !== sharedReady || updated)) {
+    recalculate();
+    render();
+  }
+  if (sharedReady && sharedPending) void saveSharedProfile();
 }
 
 function setSettings(patch) {
@@ -163,12 +178,19 @@ function showCards(list, options) {
   return `<div class="recipes-grid">${cardMarkup(list, options)}</div>`;
 }
 
+function disableProfileControls(container) {
+  if (sharedProfile && !sharedReady) {
+    container.querySelectorAll(profileEditControls).forEach((control) => { control.disabled = true; });
+  }
+}
+
 function renderResults() {
   const element = $('#results');
   const title = ui.mode === 'initial' ? 'Идеи из коллекции' : ui.mode === 'random' ? 'Случайный микс' : 'Подобранные сочетания';
   element.innerHTML = `<div class="result-heading"><div><h2 id="results-title" tabindex="-1">${title}</h2><p>${ui.mode === 'initial' ? 'Экспериментальные рецепты из доступных вкусов.' : 'Характеристики вкуса ориентировочные.'}</p></div>${ui.results.length ? `<span class="count" id="results-count" aria-live="polite">Показано ${ui.results.length}</span>` : ''}</div>
   ${ui.results.length ? showCards(ui.results, { showNextRandom: ui.mode === 'random' }) : empty('Подходящих сочетаний пока нет', 'Попробуй изменить профиль или один из выбранных вкусов.')}
   ${ui.moreResults ? '<div class="load-more"><button class="button secondary" data-action="more-mixes">Показать ещё</button></div>' : ''}`;
+  disableProfileControls(element);
 }
 
 function libraryResults() {
@@ -185,6 +207,7 @@ function libraryResults() {
   const visible = list.slice(0, ui.limit);
   $('#library-results').innerHTML = list.length ? `<div class="result-heading"><span class="count">${visible.length} из ${list.length}</span></div>${showCards(visible)}${visible.length < list.length ? `<div class="load-more"><button class="button secondary" data-action="more">Показать ещё ${Math.min(PAGE_SIZE, list.length - visible.length)}</button></div>` : ''}` :
     empty(ui.libraryTab === 'favorites' ? 'Избранное пусто' : 'Рецепты не найдены', ui.libraryTab === 'custom' ? 'Создай свой рецепт или измени пропорции готового микса.' : 'Измени фильтры или добавь рецепт в избранное.', 'grid');
+  disableProfileControls($('#library-results'));
 }
 
 function stockResults() {
@@ -192,6 +215,7 @@ function stockResults() {
   const items = state.collection.filter((item) => (ui.stockTab === 'all' || isAvailable(item) === (ui.stockTab === 'yes'))
     && normalized(`${item.name} ${item.brand} ${item.note}`).includes(query));
   $('#stock-results').innerHTML = items.length ? items.map(stockCard).join('') : empty('Вкусы не найдены', 'Проверь фильтр или добавь новый вкус.', 'box');
+  disableProfileControls($('#stock-results'));
 }
 
 function render() {
@@ -202,8 +226,10 @@ function render() {
   $('#topbar').innerHTML = topbar(page, state.collection.filter(isAvailable).length);
   document.title = page === 'mix' ? 'Hookah Mix Lab' : `${pages[page].title} · Hookah Mix Lab`;
   ui.visibleRecipes = new Map();
-  if (sharedProfile && !sharedReady) {
-    main.innerHTML = empty('Общий профиль пока недоступен', 'Сайт повторит подключение автоматически.', 'box', '<button class="button secondary" data-action="retry-profile">Обновить</button>');
+  const readOnly = Boolean(sharedProfile && sharedSnapshot && !sharedReady);
+  main.toggleAttribute('data-profile-readonly', readOnly);
+  if (sharedProfile && !sharedReady && !sharedSnapshot) {
+    main.innerHTML = empty('Общий профиль пока недоступен', 'Сайт повторит подключение автоматически.', 'box', retryProfileButton);
     return;
   }
   switch (page) {
@@ -225,6 +251,11 @@ function render() {
     case 'stats':
       main.innerHTML = statsPage(state, items, Boolean(sharedProfile));
       break;
+  }
+  if (readOnly) {
+    disableProfileControls(main);
+    const connection = sharedStarting ? 'Подключаемся к общему профилю.' : 'Общий профиль недоступен.';
+    main.insertAdjacentHTML('afterbegin', `<div class="profile-status panel"><p role="status">${connection} Показана сохранённая копия только для чтения.</p>${retryProfileButton}</div>`);
   }
 }
 
@@ -372,6 +403,7 @@ const actions = {
     const firstNewIndex = ui.results.length;
     const added = recalculate({ append: true });
     grid.insertAdjacentHTML('beforeend', cardMarkup(added));
+    disableProfileControls(grid);
     ui.visibleRecipes = byId(ui.results);
     $('#results-count').textContent = `Показано ${ui.results.length}`;
     button.closest('.load-more').hidden = !ui.moreResults;
@@ -576,7 +608,7 @@ document.addEventListener('click', (event) => {
     return;
   }
   const button = event.target.closest('[data-action]');
-  if (button) actions[button.dataset.action]?.(button);
+  if (button && !button.disabled) actions[button.dataset.action]?.(button);
 });
 
 document.addEventListener('input', (event) => {
@@ -597,6 +629,7 @@ document.addEventListener('input', (event) => {
 
 document.addEventListener('change', async (event) => {
   const target = event.target;
+  if (target.disabled) return;
   if (target.id === 'in-stock-only') { ui.stockOnly = target.checked; ui.limit = PAGE_SIZE; libraryResults(); }
   if (target.id === 'only-new') {
     setSettings({ onlyNew: target.checked });
@@ -607,7 +640,8 @@ document.addEventListener('change', async (event) => {
     target.value = '';
     try {
       if (file.size > 20 * 1024 * 1024) throw new Error('Выбери JSON-копию до 20 МБ.');
-      confirmImport(decodeBackup(await file.text()));
+      const next = decodeBackup(await file.text());
+      if (!sharedProfile || sharedReady) confirmImport(next);
     } catch (error) { notify(error.message || 'Не удалось прочитать резервную копию.'); }
   }
 });
@@ -646,12 +680,19 @@ window.addEventListener('storage', () => {
 });
 
 if (sharedProfile) {
-  main.innerHTML = '<p class="empty" role="status">Загружаем общий профиль…</p>';
+  if (sharedSnapshot) {
+    recalculate();
+    render();
+  } else {
+    main.innerHTML = '<p class="empty" role="status">Загружаем общий профиль…</p>';
+  }
   await refreshSharedProfile({ initial: true });
+  sharedStarting = false;
   const refreshWhenVisible = () => { if (!document.hidden) void refreshSharedProfile(); };
   document.addEventListener('visibilitychange', refreshWhenVisible);
   window.addEventListener('pageshow', refreshWhenVisible);
   window.addEventListener('online', refreshWhenVisible);
+  window.addEventListener('offline', refreshWhenVisible);
   window.setInterval(refreshWhenVisible, 15000);
 }
 
